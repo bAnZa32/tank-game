@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Танки онлайн</title>
+<style>
+  body { margin: 0; background: #1a1a1a; color: #eee; font-family: sans-serif;
+         display: flex; flex-direction: column; align-items: center; }
+  canvas { background: #222; border: 2px solid #444; margin-top: 10px; }
+  #hud { margin-top: 8px; font-size: 16px; }
+</style>
+</head>
+<body>
+<div id="hud">Загрузка...</div>
+<canvas id="game" width="800" height="600"></canvas>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const socket = io();
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const hud = document.getElementById('hud');
+
+let myId = null;
+let state = { players: {}, bullets: [] };
+let keys = {};
+let mouseAngle = 0;
+
+// Отслеживаем мышку для направления стрельбы
+canvas.addEventListener('mousemove', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+  const me = state.players[myId];
+  if (me) mouseAngle = Math.atan2(my - me.y, mx - me.x);
+});
+
+// Отслеживаем клавиатуру
+document.addEventListener('keydown', (e) => {
+  keys[e.key.toLowerCase()] = true;
+  if (e.code === 'Space') {
+    e.preventDefault(); // чтобы страница не скроллилась при стрельбе
+    socket.emit('shoot');
+  }
+});
+document.addEventListener('keyup', (e) => keys[e.key.toLowerCase()] = false);
+
+// Получаем свой ID от сервера
+socket.on('init', (data) => {
+  myId = data.id;
+  canvas.width = data.width;
+  canvas.height = data.height;
+});
+
+// Получаем обновления состояния от сервера
+socket.on('state', (s) => {
+  state = s;
+  const me = state.players[myId];
+  if (me) {
+    hud.textContent = `Ты: HP ${me.hp} | Убийств: ${me.kills} | Игроков в сети: ${Object.keys(state.players).length}`;
+  } else {
+    hud.textContent = `Подключение... игроков: ${Object.keys(state.players).length}`;
+  }
+});
+
+// Отправляем свои передвижения на сервер ~30 раз в секунду
+setInterval(() => {
+  const me = state.players[myId];
+  if (!me) return;
+  const speed = 4;
+  let nx = me.x, ny = me.y;
+  if (keys['w']) ny -= speed;
+  if (keys['s']) ny += speed;
+  if (keys['a']) nx -= speed;
+  if (keys['d']) nx += speed;
+  
+  socket.emit('move', { x: nx, y: ny, angle: mouseAngle });
+}, 1000 / 30);
+
+// Отрисовка игры
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Рисуем пули
+  for (const b of state.bullets) {
+    ctx.fillStyle = '#ffcc00';
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Рисуем игроков
+  for (const id in state.players) {
+    const p = state.players[id];
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.angle);
+    
+    // Корпус танка
+    ctx.fillStyle = p.color;
+    ctx.fillRect(-16, -16, 32, 32);
+    
+    // Пушка
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, -4, 24, 8);
+    
+    ctx.restore();
+
+    // Полоска здоровья
+    ctx.fillStyle = '#500';
+    ctx.fillRect(p.x - 20, p.y - 30, 40, 5);
+    ctx.fillStyle = '#0f0';
+    ctx.fillRect(p.x - 20, p.y - 30, 40 * Math.max(0, p.hp) / 100, 5);
+
+    // Выделяем своего персонажа белой рамкой
+    if (id === myId) {
+      ctx.strokeStyle = '#fff';
+      ctx.strokeRect(p.x - 18, p.y - 18, 36, 36);
+    }
+  }
+
+  requestAnimationFrame(draw);
+}
+draw();
+</script>
+</body>
+</html>
